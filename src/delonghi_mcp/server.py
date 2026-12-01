@@ -1,11 +1,11 @@
-"""FastMCP server for controlling a De'Longhi coffee machine."""
+"""MCP server for controlling a De'Longhi coffee machine."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.mcpserver import Context, MCPServer
 
 from delonghi_mcp.api import DeLonghiAPI
 from delonghi_mcp.exceptions import DeLonghiMCPError
@@ -20,15 +20,15 @@ from delonghi_mcp.formatting import (
 
 
 @asynccontextmanager
-async def lifespan(server: FastMCP) -> AsyncGenerator[DeLonghiAPI]:
+async def lifespan(server: MCPServer) -> AsyncGenerator[DeLonghiAPI]:
     async with DeLonghiAPI() as api:
         yield api
 
 
-mcp = FastMCP("delonghi-coffee", lifespan=lifespan)
+mcp = MCPServer("delonghi-coffee", lifespan=lifespan)
 
 
-def _get_api(ctx: Context) -> DeLonghiAPI:
+def _get_api(ctx: Context[DeLonghiAPI]) -> DeLonghiAPI:
     return ctx.request_context.lifespan_context
 
 
@@ -38,7 +38,7 @@ def _get_api(ctx: Context) -> DeLonghiAPI:
 
 
 @mcp.tool()
-async def list_devices(ctx: Context) -> str:
+async def list_devices(ctx: Context[DeLonghiAPI]) -> str:
     """List all De'Longhi coffee machines connected to this account.
 
     Returns device serial numbers (DSN), models, and connection status.
@@ -58,7 +58,7 @@ async def list_devices(ctx: Context) -> str:
 
 
 @mcp.tool()
-async def power_on(ctx: Context, dsn: str | None = None) -> str:
+async def power_on(ctx: Context[DeLonghiAPI], dsn: str | None = None) -> str:
     """Wake the coffee machine from standby.
 
     Sends the power-on command (0x840F) to bring the machine out of
@@ -79,7 +79,7 @@ async def power_on(ctx: Context, dsn: str | None = None) -> str:
 
 
 @mcp.tool()
-async def machine_status(ctx: Context, dsn: str | None = None) -> str:
+async def machine_status(ctx: Context[DeLonghiAPI], dsn: str | None = None) -> str:
     """Get the coffee machine's current status.
 
     Shows machine state, grounds container level, descaling status,
@@ -99,7 +99,7 @@ async def machine_status(ctx: Context, dsn: str | None = None) -> str:
 
 
 @mcp.tool()
-async def get_all_properties(ctx: Context, dsn: str | None = None) -> str:
+async def get_all_properties(ctx: Context[DeLonghiAPI], dsn: str | None = None) -> str:
     """Read ALL properties from a coffee machine.
 
     This is the full discovery tool — returns every property the machine
@@ -120,7 +120,7 @@ async def get_all_properties(ctx: Context, dsn: str | None = None) -> str:
 
 @mcp.tool()
 async def brew_coffee(
-    ctx: Context,
+    ctx: Context[DeLonghiAPI],
     beverage: str,
     dsn: str | None = None,
     coffee_quantity_ml: int | None = None,
@@ -166,7 +166,7 @@ async def brew_coffee(
 
 
 @mcp.tool()
-async def list_beverages(ctx: Context) -> str:
+async def list_beverages(ctx: Context[DeLonghiAPI]) -> str:
     """List all beverages available on the machine.
 
     Reads stored recipes directly from the machine to show what can be brewed.
