@@ -12,6 +12,12 @@
       "description": "Pin Python dependencies (pyproject.toml) to exact versions",
       "matchManagers": ["pep621"],
       "rangeStrategy": "pin"
+    },
+    {
+      "description": "Keep requires-python as a compatibility range",
+      "matchManagers": ["pep621"],
+      "matchDepTypes": ["requires-python"],
+      "enabled": false
     }
   ]
 }
