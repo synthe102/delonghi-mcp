@@ -4,6 +4,9 @@
     "config:recommended",
     ":pinDependencies"
   ],
+  "automerge": true,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
   "packageRules": [
     {
       "description": "Pin Python dependencies (pyproject.toml) to exact versions",
