@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.1](https://github.com/synthe102/delonghi-mcp/compare/v0.6.0...v0.6.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** update dependency httpx to v0.29.0 ([#46](https://github.com/synthe102/delonghi-mcp/issues/46)) ([6ba54c2](https://github.com/synthe102/delonghi-mcp/commit/6ba54c246cee50297cbe9c92ab9c15a1269c738c))
+* **deps:** update dependency mcp to v1.30.0 ([#47](https://github.com/synthe102/delonghi-mcp/issues/47)) ([37a5091](https://github.com/synthe102/delonghi-mcp/commit/37a50917b39ae88e1221ba2820c53a1bef7f979e))
+* **deps:** update dependency mcp to v2 ([#53](https://github.com/synthe102/delonghi-mcp/issues/53)) ([565688e](https://github.com/synthe102/delonghi-mcp/commit/565688e624455aaae0505939ae464caa4c2279f9))
+* **deps:** update dependency pydantic to v2.14.4 ([#49](https://github.com/synthe102/delonghi-mcp/issues/49)) ([694d0c4](https://github.com/synthe102/delonghi-mcp/commit/694d0c4015ce1947efc05691194d031a8c5557e5))
+* **deps:** update dependency pydantic-settings to v2.16.3 ([#41](https://github.com/synthe102/delonghi-mcp/issues/41)) ([59a3f3f](https://github.com/synthe102/delonghi-mcp/commit/59a3f3f3a9f714cbb3dd977be1f59527f0490798))
+* **deps:** update dependency typer to v0.29.3 ([#42](https://github.com/synthe102/delonghi-mcp/issues/42)) ([0eb60cf](https://github.com/synthe102/delonghi-mcp/commit/0eb60cf7975cb9f23dd6e71e6213f3b6f35a756b))
+* resolve ty 1.0 and ruff 0.17 check failures ([#51](https://github.com/synthe102/delonghi-mcp/issues/51)) ([6da8182](https://github.com/synthe102/delonghi-mcp/commit/6da81820dacd8a6395bfc5a2a157610a293b478a))
+
 ## [0.6.0](https://github.com/synthe102/delonghi-mcp/compare/v0.5.0...v0.6.0) (2026-04-19)
 
 
