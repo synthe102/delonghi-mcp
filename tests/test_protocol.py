@@ -43,7 +43,7 @@ def test_parse_stored_recipe_espresso() -> None:
 
 
 def test_parse_stored_recipe_regular() -> None:
-    profile_id, recipe_id, params = parse_stored_recipe("0BCm8AECGQEbAQEAtAICL7A=")
+    profile_id, recipe_id, _ = parse_stored_recipe("0BCm8AECGQEbAQEAtAICL7A=")
     assert profile_id == 0x01
     assert recipe_id == 0x02  # regular
 

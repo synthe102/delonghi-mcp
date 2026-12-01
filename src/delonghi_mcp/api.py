@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self
 
 import httpx
 
@@ -24,6 +25,8 @@ from delonghi_mcp.protocol import (
     parse_stored_recipe,
     stored_to_brew_params,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -88,14 +91,17 @@ class DeLonghiAPI:
         self._device_suffix: bytes | None = None
         self._recipe_cache: dict[int, bytes] | None = None
 
-    async def __aenter__(self) -> DeLonghiAPI:
+    async def __aenter__(self) -> Self:
         self._http_client = httpx.AsyncClient(timeout=30.0)
         self._client = AylaClient(self._http_client, self._settings)
         if self._settings.is_configured() or self._client.has_saved_credentials():
             try:
                 await self._client.authenticate()
-            except Exception:
-                pass  # Methods will re-attempt via _ensure_auth
+            except (DeLonghiMCPError, httpx.HTTPError, ValueError, KeyError):
+                logger.debug(
+                    "Initial authentication failed; will retry on demand",
+                    exc_info=True,
+                )
         return self
 
     async def __aexit__(self, *exc: object) -> None:

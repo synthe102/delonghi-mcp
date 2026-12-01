@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Coroutine
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any
 
 import typer
 
@@ -31,8 +31,6 @@ app = typer.Typer(
     add_completion=False,
 )
 
-T = TypeVar("T")
-
 DsnOption = Annotated[
     str | None,
     typer.Option("--dsn", help="Device serial number. Uses auto-selected device if omitted."),
@@ -44,7 +42,7 @@ JsonOption = Annotated[
 ]
 
 
-def _run(coro: Coroutine[Any, Any, T], json_output: bool = False) -> T:
+def _run[T](coro: Coroutine[Any, Any, T], json_output: bool = False) -> T:
     try:
         return asyncio.run(coro)
     except (DeLonghiMCPError, ValueError) as e:
