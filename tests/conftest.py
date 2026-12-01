@@ -6,7 +6,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from pydantic import SecretStr
 
 from delonghi_mcp.ayla_client import AylaClient

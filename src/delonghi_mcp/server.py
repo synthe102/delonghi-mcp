@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from mcp.server.fastmcp import Context, FastMCP
@@ -20,7 +20,7 @@ from delonghi_mcp.formatting import (
 
 
 @asynccontextmanager
-async def lifespan(server: FastMCP) -> AsyncIterator[DeLonghiAPI]:
+async def lifespan(server: FastMCP) -> AsyncGenerator[DeLonghiAPI]:
     async with DeLonghiAPI() as api:
         yield api
 
