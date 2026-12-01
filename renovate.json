@@ -18,6 +18,11 @@
       "matchManagers": ["pep621"],
       "matchDepTypes": ["requires-python"],
       "enabled": false
+    },
+    {
+      "description": "Separate minor and patch Python updates in .python-version",
+      "matchManagers": ["pyenv"],
+      "separateMinorPatch": true
     }
   ]
 }
