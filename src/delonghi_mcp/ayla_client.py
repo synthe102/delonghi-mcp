@@ -3,25 +3,35 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from delonghi_mcp.config import AylaSettings
+from delonghi_mcp.config import (
+    AuthCredentials,
+    AylaSettings,
+    GigyaCredentials,
+    SsoCredentials,
+)
 from delonghi_mcp.exceptions import (
     AuthenticationError,
+    AylaAPIError,
     DeviceNotFoundError,
     NotAuthenticatedError,
     PropertyNotFoundError,
 )
 from delonghi_mcp.models import AuthState, DeviceInfo, DeviceProperty
 
+logger = logging.getLogger(__name__)
+
 GIGYA_API_KEY = "3_e5qn7USZK-QtsIso1wCelqUKAK_IVEsYshRIssQ-X-k55haiZXmKWDHDRul2e5Y2"
 GIGYA_BASE_URL = "https://accounts.eu1.gigya.com"
-
-_TOKEN_FILE = Path(__file__).resolve().parent.parent.parent / ".ayla_token.json"
+DEFAULT_TOKEN_TTL_SECONDS = 86400
 
 
 class AylaClient:
@@ -29,82 +39,130 @@ class AylaClient:
         self,
         http_client: httpx.AsyncClient,
         settings: AylaSettings,
-        token_file: Path = _TOKEN_FILE,
+        token_file: Path | None = None,
     ):
         self._http = http_client
         self._settings = settings
         self._auth: AuthState | None = None
         self._devices: list[DeviceInfo] = []
-        self._token_file = token_file
+        self._token_file = token_file if token_file is not None else settings.token_file
 
     @property
     def is_authenticated(self) -> bool:
         return self._auth is not None
 
-    @property
-    def auth_state(self) -> AuthState | None:
-        return self._auth
-
-    def has_saved_credentials(self) -> bool:
-        """Check if a persisted refresh token exists on disk."""
-        return self._load_refresh_token() is not None
-
-    def _save_refresh_token(self) -> None:
-        if not self._auth:
-            return
+    def _save_refresh_token(self, refresh_token: str) -> None:
+        tmp_path: Path | None = None
         try:
-            self._token_file.write_text(
-                json.dumps({"refresh_token": self._auth.refresh_token})
-            )
+            self._token_file.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                dir=self._token_file.parent,
+                prefix=".ayla_token.",
+                suffix=".tmp",
+                delete=False,
+                encoding="utf-8",
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+                os.chmod(tmp_path, 0o600)
+                json.dump({"refresh_token": refresh_token}, tmp)
+            os.replace(tmp_path, self._token_file)
         except OSError:
-            pass
+            logger.debug("Could not persist refresh token to %s", self._token_file, exc_info=True)
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def _clear_refresh_token(self) -> None:
+        try:
+            self._token_file.unlink(missing_ok=True)
+        except OSError:
+            logger.debug("Could not remove stale token file %s", self._token_file, exc_info=True)
 
     def _load_refresh_token(self) -> str | None:
         try:
-            data = json.loads(self._token_file.read_text())
-            return data.get("refresh_token")
-        except (OSError, json.JSONDecodeError, KeyError):
+            data = json.loads(self._token_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             return None
+        if not isinstance(data, dict):
+            return None
+        token = data.get("refresh_token")
+        return token if isinstance(token, str) and token else None
+
+    @staticmethod
+    def _parse_json(resp: httpx.Response, context: str) -> Any:
+        try:
+            return resp.json()
+        except ValueError as e:
+            raise AylaAPIError(f"{context} returned invalid JSON.") from e
+
+    @staticmethod
+    def _raise_for_status(resp: httpx.Response, context: str) -> None:
+        if resp.status_code >= 400:
+            raise AylaAPIError(
+                f"{context} failed with HTTP {resp.status_code}: {resp.text}"
+            )
+
+    async def _send(self, method: str, url: str, context: str, **kwargs: Any) -> httpx.Response:
+        try:
+            return await self._http.request(method, url, **kwargs)
+        except httpx.HTTPError as e:
+            raise AylaAPIError(f"{context} request failed: {e}") from e
 
     def _parse_auth_response(
-        self, data: dict[str, Any], fallback_role: str = ""
+        self, data: Any, fallback_role: str = ""
     ) -> AuthState:
-        self._auth = AuthState(
-            access_token=data["access_token"],
-            refresh_token=data["refresh_token"],
-            expires_at=datetime.now(UTC) + timedelta(hours=24),
-            role=data.get("role", fallback_role),
+        if not isinstance(data, dict):
+            raise AuthenticationError("Unexpected authentication response format from Ayla.")
+        access_token = data.get("access_token")
+        refresh_token = data.get("refresh_token")
+        if not isinstance(access_token, str) or not access_token:
+            raise AuthenticationError("Ayla authentication response missing access_token.")
+        if not isinstance(refresh_token, str) or not refresh_token:
+            raise AuthenticationError("Ayla authentication response missing refresh_token.")
+
+        raw_ttl = data.get("expires_in", DEFAULT_TOKEN_TTL_SECONDS)
+        ttl_seconds = (
+            raw_ttl
+            if isinstance(raw_ttl, (int, float)) and not isinstance(raw_ttl, bool) and raw_ttl > 0
+            else DEFAULT_TOKEN_TTL_SECONDS
         )
-        self._save_refresh_token()
-        return self._auth
+        role = data.get("role", fallback_role)
+        auth = AuthState(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expires_at=datetime.now(UTC) + timedelta(seconds=ttl_seconds),
+            role=role if isinstance(role, str) else fallback_role,
+        )
+        self._auth = auth
+        self._save_refresh_token(auth.refresh_token)
+        return auth
+
+    async def _authenticate_with_credentials(self, creds: AuthCredentials) -> AuthState:
+        match creds:
+            case GigyaCredentials(email=email, password=password):
+                return await self._authenticate_gigya(email, password)
+            case SsoCredentials(token=token):
+                return await self._authenticate_sso(token, via_gigya=False)
 
     async def authenticate(self) -> AuthState:
         """Authenticate with Ayla IoT cloud.
 
-        Tries in order: persisted refresh token, then email/password via Gigya,
-        then raw SSO token.
+        Tries in order: persisted refresh token, then configured credentials
+        (email/password via Gigya or raw SSO token).
         """
         saved_token = self._load_refresh_token()
         if saved_token:
             try:
-                self._auth = AuthState(
-                    access_token="",
-                    refresh_token=saved_token,
-                    expires_at=datetime.now(UTC),
-                    role="",
-                )
-                return await self.refresh_token()
+                return await self._refresh_with_token(saved_token)
             except AuthenticationError:
-                self._auth = None
+                pass
 
-        email = self._settings.email
-        password = self._settings.password.get_secret_value()
-        if email and password:
-            return await self._authenticate_gigya(email, password)
-
-        sso_token = self._settings.ayla_sso_token.get_secret_value()
-        if sso_token:
-            return await self._authenticate_sso(sso_token)
+        creds = self._settings.credentials
+        if creds is not None:
+            return await self._authenticate_with_credentials(creds)
 
         raise AuthenticationError(
             "No credentials configured and no saved refresh token. "
@@ -112,10 +170,10 @@ class AylaClient:
         )
 
     async def _authenticate_gigya(self, email: str, password: str) -> AuthState:
-        """Authenticate via Gigya (email/password) and exchange for Ayla tokens."""
-        # Step 1: Gigya login → id_token (JWT)
-        resp = await self._http.post(
+        resp = await self._send(
+            "POST",
             f"{GIGYA_BASE_URL}/accounts.login",
+            "Gigya login",
             data={
                 "apiKey": GIGYA_API_KEY,
                 "loginID": email,
@@ -130,7 +188,9 @@ class AylaClient:
             raise AuthenticationError(
                 f"Gigya login failed with status {resp.status_code}: {resp.text}"
             )
-        login_data = resp.json()
+        login_data = self._parse_json(resp, "Gigya login")
+        if not isinstance(login_data, dict):
+            raise AuthenticationError("Gigya login returned unexpected response format.")
         if login_data.get("errorCode", 0) != 0:
             msg = login_data.get(
                 "errorDetails", login_data.get("errorMessage", "Unknown error")
@@ -138,13 +198,12 @@ class AylaClient:
             raise AuthenticationError(f"Gigya login failed: {msg}")
 
         id_token = login_data.get("id_token")
-        if not id_token:
+        if not isinstance(id_token, str) or not id_token:
             raise AuthenticationError("Gigya login response missing id_token.")
 
-        # Step 2: Exchange JWT for Ayla tokens
-        return await self._authenticate_sso(id_token)
+        return await self._authenticate_sso(id_token, via_gigya=True)
 
-    async def _authenticate_sso(self, token: str) -> AuthState:
+    async def _authenticate_sso(self, token: str, *, via_gigya: bool = False) -> AuthState:
         url = f"{self._settings.ayla_auth_base_url}/api/v1/token_sign_in"
         payload = {
             "app_id": self._settings.ayla_app_id,
@@ -152,8 +211,12 @@ class AylaClient:
             "token": token,
         }
 
-        resp = await self._http.post(url, json=payload)
+        resp = await self._send("POST", url, "Ayla token sign-in", json=payload)
         if resp.status_code in (401, 403):
+            if via_gigya:
+                raise AuthenticationError(
+                    "Ayla rejected the Gigya JWT token. Verify account credentials and retry."
+                )
             raise AuthenticationError(
                 "SSO token rejected. The token may have expired — "
                 "re-open the Coffee Link app with the MITM proxy to capture a fresh one."
@@ -167,58 +230,94 @@ class AylaClient:
             raise AuthenticationError(
                 f"SSO authentication failed with status {resp.status_code}: {resp.text}"
             )
-        return self._parse_auth_response(resp.json())
+        return self._parse_auth_response(self._parse_json(resp, "Ayla token sign-in"))
+
+    async def _refresh_with_token(
+        self, refresh_token: str, *, fallback_role: str = ""
+    ) -> AuthState:
+        url = f"{self._settings.ayla_auth_base_url}/users/refresh_token.json"
+        payload = {"user": {"refresh_token": refresh_token}}
+
+        resp = await self._send("POST", url, "Ayla token refresh", json=payload)
+        if resp.status_code != 200:
+            self._auth = None
+            self._clear_refresh_token()
+            raise AuthenticationError("Token refresh failed. Please re-authenticate.")
+
+        return self._parse_auth_response(
+            self._parse_json(resp, "Ayla token refresh"),
+            fallback_role=fallback_role,
+        )
 
     async def refresh_token(self) -> AuthState:
         if not self._auth:
             raise NotAuthenticatedError("No active session to refresh.")
+        return await self._refresh_with_token(
+            self._auth.refresh_token, fallback_role=self._auth.role
+        )
 
-        url = f"{self._settings.ayla_auth_base_url}/users/refresh_token.json"
-        payload = {"user": {"refresh_token": self._auth.refresh_token}}
+    async def _refresh_or_reauthenticate(self, auth: AuthState) -> AuthState:
+        try:
+            return await self._refresh_with_token(
+                auth.refresh_token, fallback_role=auth.role
+            )
+        except AuthenticationError:
+            creds = self._settings.credentials
+            if creds is not None:
+                return await self._authenticate_with_credentials(creds)
+            raise
 
-        resp = await self._http.post(url, json=payload)
-        if resp.status_code != 200:
-            self._auth = None
-            raise AuthenticationError("Token refresh failed. Please re-authenticate.")
-
-        return self._parse_auth_response(resp.json(), fallback_role=self._auth.role)
-
-    async def _ensure_auth(self) -> None:
-        if not self._auth:
-            if self._settings.is_configured() or self.has_saved_credentials():
-                await self.authenticate()
-            else:
+    async def _ensure_auth(self) -> AuthState:
+        if self._auth is None:
+            saved_token = self._load_refresh_token()
+            creds = self._settings.credentials
+            if saved_token is not None:
+                try:
+                    return await self._refresh_with_token(saved_token)
+                except AuthenticationError:
+                    if creds is None:
+                        raise
+            if creds is None:
                 raise NotAuthenticatedError(
                     "Not authenticated and no credentials configured."
                 )
-        assert self._auth is not None
+            return await self._authenticate_with_credentials(creds)
+
         if self._auth.expires_at - datetime.now(UTC) < timedelta(seconds=60):
-            await self.refresh_token()
+            return await self._refresh_or_reauthenticate(self._auth)
+
+        return self._auth
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        await self._ensure_auth()
-        assert self._auth is not None
-
+        auth = await self._ensure_auth()
         url = f"{self._settings.ayla_ads_base_url}{path}"
-        headers = {"Authorization": f"auth_token {self._auth.access_token}"}
+        headers = {"Authorization": f"auth_token {auth.access_token}"}
 
-        resp = await self._http.request(method, url, headers=headers, **kwargs)
+        resp = await self._send(method, url, f"{method} {path}", headers=headers, **kwargs)
 
         if resp.status_code == 401:
-            await self.refresh_token()
-            assert self._auth is not None
-            headers["Authorization"] = f"auth_token {self._auth.access_token}"
-            resp = await self._http.request(method, url, headers=headers, **kwargs)
+            auth = await self._refresh_or_reauthenticate(auth)
+            headers["Authorization"] = f"auth_token {auth.access_token}"
+            resp = await self._send(
+                method, url, f"{method} {path}", headers=headers, **kwargs
+            )
 
         return resp
 
     async def list_devices(self) -> list[DeviceInfo]:
         resp = await self._request("GET", "/apiv1/devices.json")
-        resp.raise_for_status()
+        self._raise_for_status(resp, "List devices")
+        raw = self._parse_json(resp, "List devices")
+        if not isinstance(raw, list):
+            raise AylaAPIError("List devices returned unexpected payload.")
 
-        devices = []
-        for item in resp.json():
+        devices: list[DeviceInfo] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise AylaAPIError("Device entry has unexpected format.")
             d = item.get("device", item)
+            if not isinstance(d, dict) or not isinstance(d.get("dsn"), str):
+                raise AylaAPIError("Device entry missing required 'dsn' field.")
             devices.append(
                 DeviceInfo(
                     dsn=d["dsn"],
@@ -249,7 +348,9 @@ class AylaClient:
         )
 
     @staticmethod
-    def _parse_property(p: dict[str, Any]) -> DeviceProperty:
+    def _parse_property(p: Any) -> DeviceProperty:
+        if not isinstance(p, dict) or not isinstance(p.get("name"), str):
+            raise AylaAPIError("Property entry missing required 'name' field.")
         direction = p.get("direction", "")
         return DeviceProperty(
             name=p["name"],
@@ -265,9 +366,15 @@ class AylaClient:
     ) -> list[DeviceProperty]:
         dsn = self._resolve_dsn(dsn)
         resp = await self._request("GET", f"/apiv1/dsns/{dsn}/properties.json")
-        resp.raise_for_status()
+        self._raise_for_status(resp, f"Get properties for {dsn}")
+        raw = self._parse_json(resp, f"Get properties for {dsn}")
+        if not isinstance(raw, list):
+            raise AylaAPIError(f"Get properties for {dsn} returned unexpected payload.")
         return [
-            self._parse_property(item.get("property", item)) for item in resp.json()
+            self._parse_property(
+                item.get("property", item) if isinstance(item, dict) else item
+            )
+            for item in raw
         ]
 
     async def get_property(
@@ -281,10 +388,11 @@ class AylaClient:
             raise PropertyNotFoundError(
                 f"Property '{property_name}' not found on device {dsn}."
             )
-        resp.raise_for_status()
+        self._raise_for_status(resp, f"Get property '{property_name}'")
 
-        data = resp.json()
-        return self._parse_property(data.get("property", data))
+        data = self._parse_json(resp, f"Get property '{property_name}'")
+        payload = data.get("property", data) if isinstance(data, dict) else data
+        return self._parse_property(payload)
 
     async def set_property(
         self, property_name: str, value: Any, dsn: str | None = None
@@ -299,5 +407,8 @@ class AylaClient:
             raise PropertyNotFoundError(
                 f"Property '{property_name}' not found on device {dsn}."
             )
-        resp.raise_for_status()
-        return resp.json()
+        self._raise_for_status(resp, f"Set property '{property_name}'")
+        data = self._parse_json(resp, f"Set property '{property_name}'")
+        if not isinstance(data, dict):
+            raise AylaAPIError(f"Set property '{property_name}' returned unexpected payload.")
+        return data

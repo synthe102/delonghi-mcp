@@ -13,6 +13,10 @@ class NotAuthenticatedError(DeLonghiMCPError):
     """No active authentication session."""
 
 
+class AylaAPIError(DeLonghiMCPError):
+    """HTTP, transport, or payload error from the Ayla/Gigya API."""
+
+
 class DeviceNotFoundError(DeLonghiMCPError):
     """Specified device DSN not found."""
 
