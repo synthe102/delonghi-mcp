@@ -16,12 +16,13 @@ from delonghi_mcp.protocol import (
     RECIPE_IDS,
     RECIPE_NAMES,
     STATUS_PROPERTIES,
+    BrewParams,
+    ParamType,
     build_brew_command,
     build_connect_command,
     build_init_command,
     build_power_on_command,
     extract_device_suffix,
-    override_brew_params,
     parse_stored_recipe,
     stored_to_brew_params,
 )
@@ -56,10 +57,10 @@ def _build_overrides(
     """Validate override parameters and return a type-code-to-value dict."""
     overrides: dict[int, int] = {}
     for param_val, type_code, label, lo, hi in [
-        (coffee_quantity_ml, 0x01, "coffee_quantity_ml", 1, 999),
-        (milk_quantity_ml, 0x09, "milk_quantity_ml", 1, 999),
-        (water_quantity_ml, 0x0F, "water_quantity_ml", 1, 999),
-        (intensity, 0x02, "intensity", 1, 5),
+        (coffee_quantity_ml, ParamType.COFFEE_ML, "coffee_quantity_ml", 1, 999),
+        (milk_quantity_ml, ParamType.MILK_ML, "milk_quantity_ml", 1, 999),
+        (water_quantity_ml, ParamType.WATER_ML, "water_quantity_ml", 1, 999),
+        (intensity, ParamType.INTENSITY, "intensity", 1, 5),
     ]:
         if param_val is not None:
             if not (lo <= param_val <= hi):
@@ -89,7 +90,7 @@ class DeLonghiAPI:
         self._client: AylaClient | None = _client
         self._selected_dsn: str | None = None
         self._device_suffix: bytes | None = None
-        self._recipe_cache: dict[int, bytes] | None = None
+        self._recipe_cache: dict[int, BrewParams] | None = None
 
     async def __aenter__(self) -> Self:
         self._http_client = httpx.AsyncClient(timeout=30.0)
@@ -199,25 +200,23 @@ class DeLonghiAPI:
 
     # -- Recipes / Brewing ---------------------------------------------------
 
-    async def get_brew_params(self, dsn: str | None = None) -> dict[int, bytes]:
+    async def get_brew_params(self, dsn: str | None = None) -> dict[int, BrewParams]:
         """Fetch and cache brew parameters for all stored recipes."""
         if self._recipe_cache is not None:
             return self._recipe_cache
 
         dsn = dsn or self._selected_dsn
         all_props = await self._require_client().get_device_properties(dsn)
-        cache: dict[int, bytes] = {}
+        cache: dict[int, BrewParams] = {}
         for prop in all_props:
             if not (
                 prop.name.startswith("d") and "_rec_1_" in prop.name and prop.value
             ):
                 continue
             try:
-                _profile_id, recipe_id, stored_params = parse_stored_recipe(
-                    prop.value
-                )
-                cache[recipe_id] = stored_to_brew_params(stored_params)
-            except (ValueError, IndexError):
+                recipe = parse_stored_recipe(prop.value)
+                cache[recipe.recipe_id] = stored_to_brew_params(recipe.params)
+            except ValueError:
                 continue
 
         self._recipe_cache = cache
@@ -265,13 +264,13 @@ class DeLonghiAPI:
         overrides = _build_overrides(
             coffee_quantity_ml, milk_quantity_ml, water_quantity_ml, intensity
         )
-        recipe_bytes = brew_params[recipe_id]
+        recipe_params = brew_params[recipe_id]
         if overrides:
-            recipe_bytes = override_brew_params(recipe_bytes, overrides)
+            recipe_params = recipe_params.with_overrides(overrides)
 
         await self.connect(dsn)
         suffix = await self.ensure_device_suffix(dsn)
-        command = build_brew_command(recipe_id, recipe_bytes, suffix)
+        command = build_brew_command(recipe_id, recipe_params, suffix)
         response = await self._require_client().set_property(
             "app_data_request", command, dsn
         )

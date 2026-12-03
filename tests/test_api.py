@@ -8,7 +8,13 @@ import pytest
 
 from delonghi_mcp.api import DeLonghiAPI, resolve_recipe_id
 from delonghi_mcp.models import DeviceProperty
-from delonghi_mcp.protocol import CAPTURED_BREW_PARAMS
+
+CAPTURED_ESPRESSO_BREW = bytes(
+    [0x01, 0x00, 0x28, 0x02, 0x04, 0x08, 0x00, 0x1B, 0x01, 0x27, 0x01, 0x06]
+)
+CAPTURED_REGULAR_BREW = bytes(
+    [0x01, 0x00, 0xB4, 0x02, 0x02, 0x1B, 0x01, 0x27, 0x01, 0x06]
+)
 
 
 def test_resolve_recipe_id_exact() -> None:
@@ -62,8 +68,8 @@ async def test_get_brew_params_from_properties() -> None:
     api = DeLonghiAPI(settings=MagicMock(), _client=mock_client)
     brew_params = await api.get_brew_params()
 
-    assert brew_params[0x01] == CAPTURED_BREW_PARAMS[0x01]
-    assert brew_params[0x02] == CAPTURED_BREW_PARAMS[0x02]
+    assert brew_params[0x01].to_bytes() == CAPTURED_ESPRESSO_BREW
+    assert brew_params[0x02].to_bytes() == CAPTURED_REGULAR_BREW
     assert api._recipe_cache is not None
 
 
