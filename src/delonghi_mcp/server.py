@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import Field
 
 from delonghi_mcp.api import DeLonghiAPI
 from delonghi_mcp.exceptions import DeLonghiMCPError
@@ -32,9 +35,11 @@ def _get_api(ctx: Context[DeLonghiAPI]) -> DeLonghiAPI:
     return ctx.request_context.lifespan_context
 
 
-# ---------------------------------------------------------------------------
-# Tool: list_devices
-# ---------------------------------------------------------------------------
+async def _call_tool[T](coro: Awaitable[T]) -> T:
+    try:
+        return await coro
+    except (DeLonghiMCPError, ValueError) as e:
+        raise ToolError(str(e)) from e
 
 
 @mcp.tool()
@@ -44,17 +49,8 @@ async def list_devices(ctx: Context[DeLonghiAPI]) -> str:
     Returns device serial numbers (DSN), models, and connection status.
     If only one device is found, it is auto-selected for all future commands.
     """
-    api = _get_api(ctx)
-    try:
-        devices = await api.list_devices()
-    except DeLonghiMCPError as e:
-        return f"ERROR: {e}"
+    devices = await _call_tool(_get_api(ctx).list_devices())
     return format_devices(devices)
-
-
-# ---------------------------------------------------------------------------
-# Tool: power_on
-# ---------------------------------------------------------------------------
 
 
 @mcp.tool()
@@ -65,17 +61,8 @@ async def power_on(ctx: Context[DeLonghiAPI], dsn: str | None = None) -> str:
     sleep/standby mode. The machine needs a moment to heat up before
     it can brew.
     """
-    api = _get_api(ctx)
-    try:
-        result = await api.power_on(dsn)
-    except DeLonghiMCPError as e:
-        return f"ERROR: {e}"
+    result = await _call_tool(_get_api(ctx).power_on(dsn))
     return format_power_on(result)
-
-
-# ---------------------------------------------------------------------------
-# Tool: machine_status
-# ---------------------------------------------------------------------------
 
 
 @mcp.tool()
@@ -85,17 +72,8 @@ async def machine_status(ctx: Context[DeLonghiAPI], dsn: str | None = None) -> s
     Shows machine state, grounds container level, descaling status,
     beverage counters, and other key metrics.
     """
-    api = _get_api(ctx)
-    try:
-        status = await api.get_machine_status(dsn)
-    except DeLonghiMCPError as e:
-        return f"ERROR: {e}"
+    status = await _call_tool(_get_api(ctx).get_machine_status(dsn))
     return format_status(status)
-
-
-# ---------------------------------------------------------------------------
-# Tool: get_all_properties
-# ---------------------------------------------------------------------------
 
 
 @mcp.tool()
@@ -105,17 +83,8 @@ async def get_all_properties(ctx: Context[DeLonghiAPI], dsn: str | None = None) 
     This is the full discovery tool — returns every property the machine
     exposes. For a quick status overview, use machine_status instead.
     """
-    api = _get_api(ctx)
-    try:
-        props = await api.get_all_properties(dsn)
-    except DeLonghiMCPError as e:
-        return f"ERROR: {e}"
+    props = await _call_tool(_get_api(ctx).get_all_properties(dsn))
     return format_properties(props)
-
-
-# ---------------------------------------------------------------------------
-# Tool: brew_coffee
-# ---------------------------------------------------------------------------
 
 
 @mcp.tool()
@@ -123,10 +92,10 @@ async def brew_coffee(
     ctx: Context[DeLonghiAPI],
     beverage: str,
     dsn: str | None = None,
-    coffee_quantity_ml: int | None = None,
-    milk_quantity_ml: int | None = None,
-    water_quantity_ml: int | None = None,
-    intensity: int | None = None,
+    coffee_quantity_ml: Annotated[int | None, Field(ge=1, le=999)] = None,
+    milk_quantity_ml: Annotated[int | None, Field(ge=1, le=999)] = None,
+    water_quantity_ml: Annotated[int | None, Field(ge=1, le=999)] = None,
+    intensity: Annotated[int | None, Field(ge=1, le=5)] = None,
 ) -> str:
     """Brew a specific beverage, optionally overriding recipe settings.
 
@@ -143,9 +112,8 @@ async def brew_coffee(
     WARNING: This will physically operate the coffee machine. Make sure it
     has water, beans, and a cup in place before brewing.
     """
-    api = _get_api(ctx)
-    try:
-        result = await api.brew(
+    result = await _call_tool(
+        _get_api(ctx).brew(
             beverage,
             dsn,
             coffee_quantity_ml=coffee_quantity_ml,
@@ -153,27 +121,15 @@ async def brew_coffee(
             water_quantity_ml=water_quantity_ml,
             intensity=intensity,
         )
-    except ValueError as e:
-        return f"ERROR: {e}"
-    except DeLonghiMCPError as e:
-        return f"ERROR brewing: {e}"
+    )
     return format_brew_result(result)
 
 
-# ---------------------------------------------------------------------------
-# Tool: list_beverages
-# ---------------------------------------------------------------------------
-
-
 @mcp.tool()
-async def list_beverages(ctx: Context[DeLonghiAPI]) -> str:
+async def list_beverages(ctx: Context[DeLonghiAPI], dsn: str | None = None) -> str:
     """List all beverages available on the machine.
 
     Reads stored recipes directly from the machine to show what can be brewed.
     """
-    api = _get_api(ctx)
-    try:
-        beverages = await api.list_beverages()
-    except DeLonghiMCPError as e:
-        return f"ERROR fetching recipes: {e}"
+    beverages = await _call_tool(_get_api(ctx).list_beverages(dsn))
     return format_beverages(beverages)

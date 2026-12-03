@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
 import typer
@@ -42,9 +42,23 @@ JsonOption = Annotated[
 ]
 
 
-def _run[T](coro: Coroutine[Any, Any, T], json_output: bool = False) -> T:
+def _run_command[T](
+    action: Callable[[DeLonghiAPI], Awaitable[T]],
+    formatter: Callable[[T], str],
+    *,
+    json_output: bool = False,
+    json_transform: Callable[[T], Any] | None = None,
+) -> None:
+    async def _impl() -> str:
+        async with DeLonghiAPI.open() as api:
+            data = await action(api)
+        if json_output:
+            payload = json_transform(data) if json_transform is not None else data
+            return to_json(payload)
+        return formatter(data)
+
     try:
-        return asyncio.run(coro)
+        typer.echo(asyncio.run(_impl()))
     except (DeLonghiMCPError, ValueError) as e:
         if json_output:
             typer.echo(json.dumps({"error": str(e)}), err=True)
@@ -56,67 +70,48 @@ def _run[T](coro: Coroutine[Any, Any, T], json_output: bool = False) -> T:
 @app.command()
 def devices(json_output: JsonOption = False) -> None:
     """List all De'Longhi coffee machines on the account."""
-
-    async def _impl() -> str:
-        async with DeLonghiAPI.open() as api:
-            data = await api.list_devices()
-            return to_json(data) if json_output else format_devices(data)
-
-    typer.echo(_run(_impl(), json_output))
+    _run_command(lambda api: api.list_devices(), format_devices, json_output=json_output)
 
 
 @app.command("power-on")
 def power_on(dsn: DsnOption = None, json_output: JsonOption = False) -> None:
     """Wake the coffee machine from standby."""
-
-    async def _impl() -> str:
-        async with DeLonghiAPI.open() as api:
-            data = await api.power_on(dsn)
-            return to_json(data) if json_output else format_power_on(data)
-
-    typer.echo(_run(_impl(), json_output))
+    _run_command(
+        lambda api: api.power_on(dsn), format_power_on, json_output=json_output
+    )
 
 
 @app.command()
 def status(dsn: DsnOption = None, json_output: JsonOption = False) -> None:
     """Show the machine's current status."""
-
-    async def _impl() -> str:
-        async with DeLonghiAPI.open() as api:
-            data = await api.get_machine_status(dsn)
-            if json_output:
-                return to_json(status_to_json_payload(data))
-            return format_status(data)
-
-    typer.echo(_run(_impl(), json_output))
+    _run_command(
+        lambda api: api.get_machine_status(dsn),
+        format_status,
+        json_output=json_output,
+        json_transform=status_to_json_payload,
+    )
 
 
 @app.command()
 def properties(dsn: DsnOption = None, json_output: JsonOption = False) -> None:
     """Dump every property the machine exposes."""
-
-    async def _impl() -> str:
-        async with DeLonghiAPI.open() as api:
-            data = await api.get_all_properties(dsn)
-            if json_output:
-                return to_json(properties_to_json_payload(data))
-            return format_properties(data)
-
-    typer.echo(_run(_impl(), json_output))
+    _run_command(
+        lambda api: api.get_all_properties(dsn),
+        format_properties,
+        json_output=json_output,
+        json_transform=properties_to_json_payload,
+    )
 
 
 @app.command()
 def beverages(dsn: DsnOption = None, json_output: JsonOption = False) -> None:
     """List beverages available on the machine."""
-
-    async def _impl() -> str:
-        async with DeLonghiAPI.open() as api:
-            data = await api.list_beverages(dsn)
-            if json_output:
-                return to_json(beverages_to_json_payload(data))
-            return format_beverages(data)
-
-    typer.echo(_run(_impl(), json_output))
+    _run_command(
+        lambda api: api.list_beverages(dsn),
+        format_beverages,
+        json_output=json_output,
+        json_transform=beverages_to_json_payload,
+    )
 
 
 @app.command()
@@ -125,37 +120,40 @@ def brew(
     dsn: DsnOption = None,
     coffee_ml: Annotated[
         int | None,
-        typer.Option("--coffee-ml", help="Coffee amount in ml (1-999)."),
+        typer.Option("--coffee-ml", min=1, max=999, help="Coffee amount in ml (1-999)."),
     ] = None,
     milk_ml: Annotated[
         int | None,
-        typer.Option("--milk-ml", help="Milk amount in ml (1-999)."),
+        typer.Option("--milk-ml", min=1, max=999, help="Milk amount in ml (1-999)."),
     ] = None,
     water_ml: Annotated[
         int | None,
-        typer.Option("--water-ml", help="Water amount in ml (1-999)."),
+        typer.Option("--water-ml", min=1, max=999, help="Water amount in ml (1-999)."),
     ] = None,
     intensity: Annotated[
         int | None,
-        typer.Option("--intensity", help="Coffee strength from 1 (mild) to 5 (extra strong)."),
+        typer.Option(
+            "--intensity",
+            min=1,
+            max=5,
+            help="Coffee strength from 1 (mild) to 5 (extra strong).",
+        ),
     ] = None,
     json_output: JsonOption = False,
 ) -> None:
     """Brew a beverage, optionally overriding recipe parameters."""
-
-    async def _impl() -> str:
-        async with DeLonghiAPI.open() as api:
-            result = await api.brew(
-                beverage,
-                dsn,
-                coffee_quantity_ml=coffee_ml,
-                milk_quantity_ml=milk_ml,
-                water_quantity_ml=water_ml,
-                intensity=intensity,
-            )
-            return to_json(result) if json_output else format_brew_result(result)
-
-    typer.echo(_run(_impl(), json_output))
+    _run_command(
+        lambda api: api.brew(
+            beverage,
+            dsn,
+            coffee_quantity_ml=coffee_ml,
+            milk_quantity_ml=milk_ml,
+            water_quantity_ml=water_ml,
+            intensity=intensity,
+        ),
+        format_brew_result,
+        json_output=json_output,
+    )
 
 
 if __name__ == "__main__":
