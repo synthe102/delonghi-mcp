@@ -31,15 +31,15 @@ This is an MCP server that controls a De'Longhi Eletta Explore coffee maker thro
 
 ### Key modules
 
-- **`protocol.py`** — Binary packet construction: CRC-16/CCITT, brew/init/connect/power-on commands, recipe ID mappings. All commands go through a single Ayla property (`app_data_request`) as base64-encoded binary. Recipe parameters use a **Type-Value (TV) pair** encoding; `stored_to_brew_params()` converts stored recipe format to brew command format automatically.
+- **`protocol.py`** — Binary packet construction and boundary validation: CRC-16/CCITT, brew/init/connect/power-on commands, `ParamType`, `StoredRecipe`, `BrewParams`, and recipe ID mappings. All commands go through `app_data_request` as base64-encoded binary. `stored_to_brew_params()` converts stored TV pairs into typed `BrewParams`; `BrewParams.with_overrides()` applies quantity/intensity overrides without re-parsing bytes.
 
-- **`ayla_client.py`** — Async HTTP client for Ayla's REST API. Auth fallback chain: persisted refresh token -> email/password via Gigya (SAP Customer Data Cloud) -> raw SSO token. Gigya auth calls `accounts.login` (with `include=id_token`) to obtain a JWT, then exchanges it for Ayla tokens via `token_sign_in`. Persists the refresh token to `.ayla_token.json` so Gigya/SSO is only needed once. Auto-authenticates on demand in `_ensure_auth()` — no explicit authenticate call needed.
+- **`ayla_client.py`** — Async HTTP client for Ayla's REST API (stateless with respect to device selection; requires explicit `dsn`). Auth fallback chain: persisted refresh token -> email/password via Gigya (SAP Customer Data Cloud) -> raw SSO token. Persists the refresh token atomically (`0600`) to `$XDG_CACHE_HOME/delonghi-mcp/token.json` (configurable via `DELONGHI_TOKEN_FILE`) and evicts stale tokens on refresh failure. Translates `httpx` and malformed-payload errors into `AylaAPIError`.
 
-- **`api.py`** — High-level async API (`DeLonghiAPI` class) that orchestrates the full machine control flow: device discovery, connection handshake, brew parameter caching, recipe resolution, and brewing with optional overrides. Returns structured data and raises exceptions — consumers (MCP server, CLI) handle formatting and error display. Usable as an async context manager; owns httpx client lifecycle.
+- **`api.py`** — High-level async API (`DeLonghiAPI`) opened via `async with DeLonghiAPI.open()` or constructed with an `AylaClient`. Owns lazy DSN resolution, per-DSN suffix/recipe caching, the 3-step connection flow (handshake -> init -> command), recipe resolution, and brewing. Returns typed Pydantic models (`models.py`) and raises `DeLonghiMCPError` / `ValueError`.
 
-- **`server.py`** — Thin FastMCP wrapper over `DeLonghiAPI`. Each tool delegates to the API and formats the result as text. The lifespan creates a `DeLonghiAPI` context manager. Before brewing, the API runs the 3-step connection flow: handshake (`app_device_connected`) -> init command (0xE8F0) -> brew command (0x83F0). Skipping the handshake causes the machine to acknowledge but not execute commands.
+- **`server.py` / `cli.py` / `formatting.py`** — Thin MCP (`MCPServer`) and Typer CLI shells over `DeLonghiAPI` sharing formatters and JSON serialization (`formatting.py`). MCP tools raise `ToolError` on domain/validation failures.
 
-- **`config.py`** — Pydantic-settings loading credentials from env vars prefixed `DELONGHI_`. `ayla_app_id` and `ayla_app_secret` ship with defaults extracted from the Coffee Link app, so users only need to supply `DELONGHI_EMAIL` and `DELONGHI_PASSWORD`.
+- **`config.py`** — Pydantic-settings loading credentials from env vars prefixed `DELONGHI_` into typed `GigyaCredentials | SsoCredentials | None`. `ayla_app_id` and `ayla_app_secret` ship with defaults extracted from the Coffee Link app, so users only need to supply `DELONGHI_EMAIL` and `DELONGHI_PASSWORD`.
 
 ### Binary protocol essentials
 

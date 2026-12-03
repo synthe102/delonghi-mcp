@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import respx
+from httpx import Response
 from typer.testing import CliRunner
 
 from delonghi_mcp.cli import app
@@ -80,17 +83,20 @@ def test_status_flags_descaling_overdue(mock_api: MagicMock) -> None:
     assert "20% past threshold" in result.output
 
 
-def test_properties_split_input_output(mock_api: MagicMock) -> None:
+def test_properties_split_input_output_and_other(mock_api: MagicMock) -> None:
     mock_api.get_all_properties.return_value = [
         DeviceProperty(name="app_device_status", value="RUN", direction="output"),
         DeviceProperty(name="app_data_request", value="", direction="input"),
+        DeviceProperty(name="mystery_prop", value=123, direction="unknown"),
     ]
     result = runner.invoke(app, ["properties"])
     assert result.exit_code == 0
     assert "Status properties" in result.output
     assert "Command properties" in result.output
+    assert "Other properties" in result.output
     assert "app_device_status" in result.output
     assert "app_data_request" in result.output
+    assert "mystery_prop" in result.output
 
 
 def test_power_on(mock_api: MagicMock) -> None:
@@ -136,6 +142,12 @@ def test_brew_forwards_overrides(mock_api: MagicMock) -> None:
         water_quantity_ml=None,
         intensity=4,
     )
+
+
+def test_brew_rejects_out_of_bounds_at_cli_edge(mock_api: MagicMock) -> None:
+    result = runner.invoke(app, ["brew", "espresso", "--intensity", "9"])
+    assert result.exit_code == 2
+    mock_api.brew.assert_not_awaited()
 
 
 def test_brew_unknown_beverage_exits_nonzero(mock_api: MagicMock) -> None:
@@ -219,3 +231,61 @@ def test_properties_json_groups_by_direction(mock_api: MagicMock) -> None:
         "outputs": {"app_device_status": "RUN", "d510_ground_cnt_percentage": 71},
         "inputs": {"app_data_request": ""},
     }
+
+
+@respx.mock
+def test_cli_status_end_to_end_without_api_mock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("DELONGHI_AYLA_SSO_TOKEN", "test-sso-token")
+    monkeypatch.setenv("DELONGHI_EMAIL", "")
+    monkeypatch.setenv("DELONGHI_PASSWORD", "")
+    monkeypatch.setenv("DELONGHI_AYLA_AUTH_BASE_URL", "https://auth.test.example.com")
+    monkeypatch.setenv("DELONGHI_AYLA_ADS_BASE_URL", "https://ads.test.example.com")
+    monkeypatch.setenv("DELONGHI_TOKEN_FILE", str(tmp_path / "token.json"))
+
+    respx.post("https://auth.test.example.com/api/v1/token_sign_in").mock(
+        return_value=Response(200, json={"access_token": "tok", "refresh_token": "ref"})
+    )
+    respx.get("https://ads.test.example.com/apiv1/devices.json").mock(
+        return_value=Response(
+            200,
+            json=[
+                {
+                    "device": {
+                        "dsn": "DSN001",
+                        "id": 1,
+                        "product_name": "Eletta Explore",
+                        "model": "ECAM450",
+                    }
+                }
+            ],
+        )
+    )
+    respx.get("https://ads.test.example.com/apiv1/dsns/DSN001/properties.json").mock(
+        return_value=Response(
+            200,
+            json=[
+                {
+                    "property": {
+                        "name": "app_device_status",
+                        "value": "RUN",
+                        "direction": "output",
+                    }
+                },
+                {
+                    "property": {
+                        "name": "d512_percentage_to_deca",
+                        "value": 35,
+                        "direction": "output",
+                    }
+                },
+            ],
+        )
+    )
+
+    result = runner.invoke(app, ["status", "--json"])
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload["Machine Status"] == "RUN"
+    assert payload["Descaling Progress (%)"] == 35
