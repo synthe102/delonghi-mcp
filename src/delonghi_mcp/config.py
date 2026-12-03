@@ -2,8 +2,32 @@
 
 from __future__ import annotations
 
-from pydantic import SecretStr
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+@dataclass(frozen=True, slots=True)
+class GigyaCredentials:
+    email: str
+    password: str
+
+
+@dataclass(frozen=True, slots=True)
+class SsoCredentials:
+    token: str
+
+
+AuthCredentials = GigyaCredentials | SsoCredentials
+
+
+def _default_token_file() -> Path:
+    xdg_cache = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg_cache) if xdg_cache else Path.home() / ".cache"
+    return base / "delonghi-mcp" / "token.json"
 
 
 class AylaSettings(BaseSettings):
@@ -18,15 +42,29 @@ class AylaSettings(BaseSettings):
     ayla_auth_base_url: str = "https://user-field-eu.aylanetworks.com"
     ayla_ads_base_url: str = "https://ads-eu.aylanetworks.com"
 
-    # Gigya SSO token — captured from the Coffee Link app's token_sign_in request
     ayla_sso_token: SecretStr = SecretStr("")
 
-    # Email/password auth (uses Gigya SSO, same flow as the Coffee Link app)
     email: str = ""
     password: SecretStr = SecretStr("")
 
+    token_file: Path = Field(default_factory=_default_token_file)
+
+    @field_validator("ayla_auth_base_url", "ayla_ads_base_url")
+    @classmethod
+    def _strip_trailing_slash(cls, value: str) -> str:
+        return value.rstrip("/")
+
+    @property
+    def credentials(self) -> AuthCredentials | None:
+        if not (self.ayla_app_id and self.ayla_app_secret):
+            return None
+        password = self.password.get_secret_value()
+        if self.email and password:
+            return GigyaCredentials(email=self.email, password=password)
+        sso_token = self.ayla_sso_token.get_secret_value()
+        if sso_token:
+            return SsoCredentials(token=sso_token)
+        return None
+
     def is_configured(self) -> bool:
-        has_app_creds = bool(self.ayla_app_id and self.ayla_app_secret)
-        has_sso = bool(self.ayla_sso_token.get_secret_value())
-        has_email_pw = bool(self.email and self.password.get_secret_value())
-        return has_app_creds and (has_sso or has_email_pw)
+        return self.credentials is not None

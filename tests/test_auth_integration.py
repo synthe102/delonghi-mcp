@@ -6,10 +6,12 @@ Run with: uv run pytest -m integration -v
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
 import pytest
+import pytest_asyncio
 
 from delonghi_mcp.ayla_client import AylaClient
 from delonghi_mcp.config import AylaSettings
@@ -38,20 +40,26 @@ def real_email_settings() -> AylaSettings:
     return settings
 
 
-@pytest.fixture
-def real_email_client(real_email_settings: AylaSettings, tmp_path: Path) -> AylaClient:
-    return AylaClient(
-        httpx.AsyncClient(),
-        real_email_settings,
-        token_file=tmp_path / ".ayla_token.json",
-    )
+@pytest_asyncio.fixture
+async def real_email_client(
+    real_email_settings: AylaSettings, tmp_path: Path
+) -> AsyncIterator[AylaClient]:
+    async with httpx.AsyncClient() as http:
+        yield AylaClient(
+            http,
+            real_email_settings,
+            token_file=tmp_path / ".ayla_token.json",
+        )
 
 
-@pytest.fixture
-def real_client(real_settings: AylaSettings, tmp_path: Path) -> AylaClient:
-    return AylaClient(
-        httpx.AsyncClient(), real_settings, token_file=tmp_path / ".ayla_token.json"
-    )
+@pytest_asyncio.fixture
+async def real_client(
+    real_settings: AylaSettings, tmp_path: Path
+) -> AsyncIterator[AylaClient]:
+    async with httpx.AsyncClient() as http:
+        yield AylaClient(
+            http, real_settings, token_file=tmp_path / ".ayla_token.json"
+        )
 
 
 async def test_sso_auth_succeeds(real_client: AylaClient) -> None:
@@ -67,10 +75,10 @@ async def test_wrong_app_id_raises(real_settings: AylaSettings, tmp_path: Path) 
         ayla_app_secret=real_settings.ayla_app_secret,
         ayla_sso_token=real_settings.ayla_sso_token,
     )
-    client = AylaClient(httpx.AsyncClient(), bad, token_file=tmp_path / ".tok")
-
-    with pytest.raises(AuthenticationError, match="app_id or app_secret"):
-        await client.authenticate()
+    async with httpx.AsyncClient() as http:
+        client = AylaClient(http, bad, token_file=tmp_path / ".tok")
+        with pytest.raises(AuthenticationError, match="app_id or app_secret"):
+            await client.authenticate()
 
 
 async def test_gigya_email_auth_succeeds(real_email_client: AylaClient) -> None:
@@ -88,7 +96,7 @@ async def test_wrong_app_secret_raises(
         ayla_app_secret="bad-app-secret",
         ayla_sso_token=real_settings.ayla_sso_token,
     )
-    client = AylaClient(httpx.AsyncClient(), bad, token_file=tmp_path / ".tok")
-
-    with pytest.raises(AuthenticationError, match="app_id or app_secret"):
-        await client.authenticate()
+    async with httpx.AsyncClient() as http:
+        client = AylaClient(http, bad, token_file=tmp_path / ".tok")
+        with pytest.raises(AuthenticationError, match="app_id or app_secret"):
+            await client.authenticate()
