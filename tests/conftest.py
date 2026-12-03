@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
 import pytest
+import pytest_asyncio
 from pydantic import SecretStr
 
 from delonghi_mcp.ayla_client import AylaClient
@@ -25,21 +27,16 @@ def ayla_settings() -> AylaSettings:
     )
 
 
-@pytest.fixture
-def http_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient()
+@pytest_asyncio.fixture
+async def http_client() -> AsyncIterator[httpx.AsyncClient]:
+    async with httpx.AsyncClient() as client:
+        yield client
 
 
 @pytest.fixture
 def ayla_client(
     http_client: httpx.AsyncClient, ayla_settings: AylaSettings, tmp_path: Path
 ) -> AylaClient:
-    # Use a non-existent token file so tests don't pick up real tokens
     return AylaClient(
         http_client, ayla_settings, token_file=tmp_path / ".ayla_token.json"
     )
-
-
-@pytest.fixture
-def config_dir(tmp_path: Path) -> Path:
-    return tmp_path
