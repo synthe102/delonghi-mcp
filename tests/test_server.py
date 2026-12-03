@@ -22,7 +22,7 @@ def mock_api() -> Iterator[MagicMock]:
     context.__aenter__ = AsyncMock(return_value=api)
     context.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("delonghi_mcp.server.DeLonghiAPI", return_value=context):
+    with patch("delonghi_mcp.server.DeLonghiAPI.open", return_value=context):
         yield api
 
 

@@ -254,18 +254,3 @@ RECIPE_NAMES: dict[int, str] = {
 }
 
 RECIPE_IDS: dict[str, int] = {v.lower(): k for k, v in RECIPE_NAMES.items()}
-
-STATUS_PROPERTIES: dict[str, str] = {
-    "app_device_status": "Machine Status",
-    "d510_ground_cnt_percentage": "Grounds Container (%)",
-    "d512_percentage_to_deca": "Descaling Progress (%)",
-    "d513_percentage_usage_fltr": "Filter Usage (%)",
-    "d550_water_calc_qty": "Water Calc Quantity",
-    "d551_cnt_coffee_fondi": "Coffee Grounds Count",
-    "d556_water_hardness": "Water Hardness",
-    "d558_bev_cnt_desc_on": "Beverages Since Descale",
-    "d701_tot_bev_b": "Total Beverages",
-    "d704_tot_bev_espressi": "Total Espressos",
-    "d706_tot_id2_coffee": "Total Coffees",
-    "d710_tot_id7_capp": "Total Cappuccinos",
-}

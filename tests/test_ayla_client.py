@@ -18,7 +18,6 @@ from delonghi_mcp.config import AylaSettings
 from delonghi_mcp.exceptions import (
     AuthenticationError,
     AylaAPIError,
-    DeviceNotFoundError,
     NotAuthenticatedError,
     PropertyNotFoundError,
 )
@@ -161,9 +160,9 @@ async def test_get_device_properties(ayla_client: AylaClient) -> None:
     assert len(props) == 2
     assert props[0].name == "POWER"
     assert props[0].value == 1
-    assert props[0].read_only is False
+    assert props[0].direction == "input"
     assert props[1].name == "STATUS"
-    assert props[1].read_only is True
+    assert props[1].direction == "output"
 
 
 @pytest.mark.asyncio
@@ -228,84 +227,13 @@ async def test_set_property(ayla_client: AylaClient) -> None:
     )
 
     result = await ayla_client.set_property("POWER", 1, "DSN001")
-    assert result["datapoint"]["value"] == 1
+    assert result.value == 1
+    assert result.created_at == "2026-04-04T10:05:00Z"
     assert route.call_count == 1
 
     request = route.calls[0].request
     body = json.loads(request.content)
     assert body == {"datapoint": {"value": 1}}
-
-
-@pytest.mark.asyncio
-@respx.mock
-async def test_resolve_dsn_auto_select(ayla_client: AylaClient) -> None:
-    respx.post("https://auth.test.example.com/api/v1/token_sign_in").mock(
-        return_value=Response(200, json={"access_token": "tok", "refresh_token": "ref"})
-    )
-    await ayla_client.authenticate()
-
-    respx.get("https://ads.test.example.com/apiv1/devices.json").mock(
-        return_value=Response(
-            200,
-            json=[
-                {
-                    "device": {
-                        "dsn": "DSN001",
-                        "id": 1,
-                        "product_name": "X",
-                        "model": "Y",
-                    }
-                }
-            ],
-        )
-    )
-    await ayla_client.list_devices()
-
-    respx.get("https://ads.test.example.com/apiv1/dsns/DSN001/properties.json").mock(
-        return_value=Response(200, json=[])
-    )
-
-    props = await ayla_client.get_device_properties()
-    assert props == []
-
-
-@pytest.mark.asyncio
-@respx.mock
-async def test_resolve_dsn_multiple_devices_requires_dsn(
-    ayla_client: AylaClient,
-) -> None:
-    respx.post("https://auth.test.example.com/api/v1/token_sign_in").mock(
-        return_value=Response(200, json={"access_token": "tok", "refresh_token": "ref"})
-    )
-    await ayla_client.authenticate()
-
-    respx.get("https://ads.test.example.com/apiv1/devices.json").mock(
-        return_value=Response(
-            200,
-            json=[
-                {
-                    "device": {
-                        "dsn": "DSN001",
-                        "id": 1,
-                        "product_name": "X",
-                        "model": "Y",
-                    }
-                },
-                {
-                    "device": {
-                        "dsn": "DSN002",
-                        "id": 2,
-                        "product_name": "Z",
-                        "model": "W",
-                    }
-                },
-            ],
-        )
-    )
-    await ayla_client.list_devices()
-
-    with pytest.raises(DeviceNotFoundError, match="Multiple devices"):
-        await ayla_client.get_device_properties()
 
 
 @pytest.mark.asyncio

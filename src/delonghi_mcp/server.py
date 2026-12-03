@@ -21,7 +21,7 @@ from delonghi_mcp.formatting import (
 
 @asynccontextmanager
 async def lifespan(server: MCPServer) -> AsyncGenerator[DeLonghiAPI]:
-    async with DeLonghiAPI() as api:
+    async with DeLonghiAPI.open() as api:
         yield api
 
 
