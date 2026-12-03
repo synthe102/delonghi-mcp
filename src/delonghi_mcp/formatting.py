@@ -8,9 +8,28 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from delonghi_mcp.api import BrewResult
-from delonghi_mcp.models import DeviceInfo, DeviceProperty
-from delonghi_mcp.protocol import STATUS_PROPERTIES
+from delonghi_mcp.models import (
+    BrewResult,
+    CommandResult,
+    DeviceInfo,
+    DeviceProperty,
+    MachineStatus,
+)
+
+STATUS_LABELS: dict[str, str] = {
+    "machine_status": "Machine Status",
+    "grounds_container_pct": "Grounds Container (%)",
+    "descaling_progress_pct": "Descaling Progress (%)",
+    "filter_usage_pct": "Filter Usage (%)",
+    "water_calc_quantity": "Water Calc Quantity",
+    "coffee_grounds_count": "Coffee Grounds Count",
+    "water_hardness": "Water Hardness",
+    "beverages_since_descale": "Beverages Since Descale",
+    "total_beverages": "Total Beverages",
+    "total_espressos": "Total Espressos",
+    "total_coffees": "Total Coffees",
+    "total_cappuccinos": "Total Cappuccinos",
+}
 
 
 def _truncate(value: object, max_len: int = 80) -> str:
@@ -42,26 +61,26 @@ def format_devices(devices: list[DeviceInfo]) -> str:
     return "\n".join(lines)
 
 
-def format_power_on(response: dict[str, Any]) -> str:
-    return f"Power-on command sent.\nResponse: {response}"
+def format_power_on(result: CommandResult) -> str:
+    return f"Power-on command sent.\nResponse: {result.model_dump(exclude_none=True)}"
 
 
-def format_status(status: dict[str, DeviceProperty | None]) -> str:
-    descaling_label = STATUS_PROPERTIES.get("d512_percentage_to_deca")
+def format_status(status: MachineStatus) -> str:
     lines = ["Machine Status:\n"]
-    for label, prop in status.items():
-        if prop is None:
+    for field, label in STATUS_LABELS.items():
+        value = getattr(status, field)
+        if value is None:
             lines.append(f"  {label}: (unavailable)")
-        elif label == descaling_label and isinstance(prop.value, int):
-            if prop.value > 100:
+        elif field == "descaling_progress_pct" and isinstance(value, int):
+            if value > 100:
                 lines.append(
-                    f"  {label}: {prop.value}% — DESCALING OVERDUE "
-                    f"({prop.value - 100}% past threshold)"
+                    f"  {label}: {value}% — DESCALING OVERDUE "
+                    f"({value - 100}% past threshold)"
                 )
             else:
-                lines.append(f"  {label}: {prop.value}%")
+                lines.append(f"  {label}: {value}%")
         else:
-            lines.append(f"  {label}: {prop.value}")
+            lines.append(f"  {label}: {value}")
     return "\n".join(lines)
 
 
@@ -92,7 +111,7 @@ def format_properties(props: list[DeviceProperty]) -> str:
 def format_brew_result(result: BrewResult) -> str:
     return (
         f"Brewing {result.beverage_name}!\n"
-        f"Command sent successfully.\nResponse: {result.response}"
+        f"Command sent successfully.\nResponse: {result.result.model_dump(exclude_none=True)}"
     )
 
 
@@ -130,11 +149,9 @@ def beverages_to_json_payload(beverages: dict[int, str]) -> list[dict[str, Any]]
     ]
 
 
-def status_to_json_payload(
-    status: dict[str, DeviceProperty | None],
-) -> dict[str, Any]:
+def status_to_json_payload(status: MachineStatus) -> dict[str, Any]:
     """Flatten status to ``{label: value_or_null}``."""
-    return {label: (prop.value if prop is not None else None) for label, prop in status.items()}
+    return {label: getattr(status, field) for field, label in STATUS_LABELS.items()}
 
 
 def properties_to_json_payload(

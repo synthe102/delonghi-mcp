@@ -9,18 +9,21 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
-from delonghi_mcp.api import BrewResult
 from delonghi_mcp.cli import app
 from delonghi_mcp.exceptions import DeLonghiMCPError
-from delonghi_mcp.models import DeviceInfo, DeviceProperty
-from delonghi_mcp.protocol import STATUS_PROPERTIES
+from delonghi_mcp.models import (
+    BrewResult,
+    CommandResult,
+    DeviceInfo,
+    DeviceProperty,
+    MachineStatus,
+)
 
 runner = CliRunner()
 
 
 @pytest.fixture
 def mock_api() -> Iterator[MagicMock]:
-    """Patch DeLonghiAPI so `async with DeLonghiAPI()` yields a mock instance."""
     api = MagicMock()
     api.list_devices = AsyncMock()
     api.get_machine_status = AsyncMock()
@@ -33,7 +36,7 @@ def mock_api() -> Iterator[MagicMock]:
     context.__aenter__ = AsyncMock(return_value=api)
     context.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("delonghi_mcp.cli.DeLonghiAPI", return_value=context):
+    with patch("delonghi_mcp.cli.DeLonghiAPI.open", return_value=context):
         yield api
 
 
@@ -62,12 +65,7 @@ def test_devices_empty_list(mock_api: MagicMock) -> None:
 
 
 def test_status_formats_properties(mock_api: MagicMock) -> None:
-    descaling_label = STATUS_PROPERTIES["d512_percentage_to_deca"]
-    mock_api.get_machine_status.return_value = {
-        descaling_label: DeviceProperty(
-            name="d512_percentage_to_deca", value=42, direction="output"
-        ),
-    }
+    mock_api.get_machine_status.return_value = MachineStatus(descaling_progress_pct=42)
     result = runner.invoke(app, ["status", "--dsn", "AC000W123"])
     assert result.exit_code == 0
     assert "42%" in result.output
@@ -75,12 +73,7 @@ def test_status_formats_properties(mock_api: MagicMock) -> None:
 
 
 def test_status_flags_descaling_overdue(mock_api: MagicMock) -> None:
-    descaling_label = STATUS_PROPERTIES["d512_percentage_to_deca"]
-    mock_api.get_machine_status.return_value = {
-        descaling_label: DeviceProperty(
-            name="d512_percentage_to_deca", value=120, direction="output"
-        ),
-    }
+    mock_api.get_machine_status.return_value = MachineStatus(descaling_progress_pct=120)
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 0
     assert "DESCALING OVERDUE" in result.output
@@ -101,7 +94,7 @@ def test_properties_split_input_output(mock_api: MagicMock) -> None:
 
 
 def test_power_on(mock_api: MagicMock) -> None:
-    mock_api.power_on.return_value = {"datapoint": {"value": "ok"}}
+    mock_api.power_on.return_value = CommandResult(value="ok")
     result = runner.invoke(app, ["power-on"])
     assert result.exit_code == 0
     assert "Power-on command sent" in result.output
@@ -120,7 +113,7 @@ def test_brew_forwards_overrides(mock_api: MagicMock) -> None:
     mock_api.brew.return_value = BrewResult(
         beverage_name="espresso",
         recipe_id=0x01,
-        response={"datapoint": {"value": "ok"}},
+        result=CommandResult(value="ok"),
     )
     result = runner.invoke(
         app,
@@ -201,24 +194,16 @@ def test_error_json_emits_stderr_object(mock_api: MagicMock) -> None:
 
 
 def test_status_json_flattens_to_label_value(mock_api: MagicMock) -> None:
-    descaling_label = STATUS_PROPERTIES["d512_percentage_to_deca"]
-    mock_api.get_machine_status.return_value = {
-        "Machine Status": DeviceProperty(
-            name="app_device_status", value="RUN", direction="output"
-        ),
-        descaling_label: DeviceProperty(
-            name="d512_percentage_to_deca", value=42, direction="output"
-        ),
-        "Filter Usage (%)": None,
-    }
+    mock_api.get_machine_status.return_value = MachineStatus(
+        machine_status="RUN",
+        descaling_progress_pct=42,
+    )
     result = runner.invoke(app, ["status", "--json"])
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
-    assert payload == {
-        "Machine Status": "RUN",
-        descaling_label: 42,
-        "Filter Usage (%)": None,
-    }
+    assert payload["Machine Status"] == "RUN"
+    assert payload["Descaling Progress (%)"] == 42
+    assert payload["Filter Usage (%)"] is None
 
 
 def test_properties_json_groups_by_direction(mock_api: MagicMock) -> None:

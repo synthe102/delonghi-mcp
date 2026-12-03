@@ -53,23 +53,12 @@ def _run[T](coro: Coroutine[Any, Any, T], json_output: bool = False) -> T:
         raise typer.Exit(code=1) from e
 
 
-async def _prime_device_cache(api: DeLonghiAPI, dsn: str | None) -> None:
-    """Populate the Ayla device cache so per-command DSN lookups succeed.
-
-    Each CLI invocation is a fresh process, so the AylaClient device cache
-    (and ``selected_dsn`` auto-selection) starts empty. Running
-    ``list_devices`` here primes both.
-    """
-    if dsn is None and api.selected_dsn is None:
-        await api.list_devices()
-
-
 @app.command()
 def devices(json_output: JsonOption = False) -> None:
     """List all De'Longhi coffee machines on the account."""
 
     async def _impl() -> str:
-        async with DeLonghiAPI() as api:
+        async with DeLonghiAPI.open() as api:
             data = await api.list_devices()
             return to_json(data) if json_output else format_devices(data)
 
@@ -81,8 +70,7 @@ def power_on(dsn: DsnOption = None, json_output: JsonOption = False) -> None:
     """Wake the coffee machine from standby."""
 
     async def _impl() -> str:
-        async with DeLonghiAPI() as api:
-            await _prime_device_cache(api, dsn)
+        async with DeLonghiAPI.open() as api:
             data = await api.power_on(dsn)
             return to_json(data) if json_output else format_power_on(data)
 
@@ -94,8 +82,7 @@ def status(dsn: DsnOption = None, json_output: JsonOption = False) -> None:
     """Show the machine's current status."""
 
     async def _impl() -> str:
-        async with DeLonghiAPI() as api:
-            await _prime_device_cache(api, dsn)
+        async with DeLonghiAPI.open() as api:
             data = await api.get_machine_status(dsn)
             if json_output:
                 return to_json(status_to_json_payload(data))
@@ -109,8 +96,7 @@ def properties(dsn: DsnOption = None, json_output: JsonOption = False) -> None:
     """Dump every property the machine exposes."""
 
     async def _impl() -> str:
-        async with DeLonghiAPI() as api:
-            await _prime_device_cache(api, dsn)
+        async with DeLonghiAPI.open() as api:
             data = await api.get_all_properties(dsn)
             if json_output:
                 return to_json(properties_to_json_payload(data))
@@ -124,8 +110,7 @@ def beverages(dsn: DsnOption = None, json_output: JsonOption = False) -> None:
     """List beverages available on the machine."""
 
     async def _impl() -> str:
-        async with DeLonghiAPI() as api:
-            await _prime_device_cache(api, dsn)
+        async with DeLonghiAPI.open() as api:
             data = await api.list_beverages(dsn)
             if json_output:
                 return to_json(beverages_to_json_payload(data))
@@ -159,8 +144,7 @@ def brew(
     """Brew a beverage, optionally overriding recipe parameters."""
 
     async def _impl() -> str:
-        async with DeLonghiAPI() as api:
-            await _prime_device_cache(api, dsn)
+        async with DeLonghiAPI.open() as api:
             result = await api.brew(
                 beverage,
                 dsn,

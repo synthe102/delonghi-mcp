@@ -8,7 +8,7 @@ import os
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -21,11 +21,10 @@ from delonghi_mcp.config import (
 from delonghi_mcp.exceptions import (
     AuthenticationError,
     AylaAPIError,
-    DeviceNotFoundError,
     NotAuthenticatedError,
     PropertyNotFoundError,
 )
-from delonghi_mcp.models import AuthState, DeviceInfo, DeviceProperty
+from delonghi_mcp.models import AuthState, CommandResult, DeviceInfo, DeviceProperty
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +43,6 @@ class AylaClient:
         self._http = http_client
         self._settings = settings
         self._auth: AuthState | None = None
-        self._devices: list[DeviceInfo] = []
         self._token_file = token_file if token_file is not None else settings.token_file
 
     @property
@@ -332,39 +330,25 @@ class AylaClient:
                 )
             )
 
-        self._devices = devices
         return devices
-
-    def _resolve_dsn(self, dsn: str | None) -> str:
-        if dsn:
-            return dsn
-        if len(self._devices) == 1:
-            return self._devices[0].dsn
-        if not self._devices:
-            raise DeviceNotFoundError("No devices cached. Call 'list_devices' first.")
-        raise DeviceNotFoundError(
-            f"Multiple devices found ({len(self._devices)}). "
-            "Specify a DSN. Available: " + ", ".join(d.dsn for d in self._devices)
-        )
 
     @staticmethod
     def _parse_property(p: Any) -> DeviceProperty:
         if not isinstance(p, dict) or not isinstance(p.get("name"), str):
             raise AylaAPIError("Property entry missing required 'name' field.")
-        direction = p.get("direction", "")
+        raw_direction = p.get("direction")
+        direction: Literal["input", "output", "unknown"] = (
+            raw_direction if raw_direction in ("input", "output") else "unknown"
+        )
         return DeviceProperty(
             name=p["name"],
             value=p.get("value"),
-            read_only=direction == "output",
             type=p.get("base_type", "string"),
             direction=direction,
             updated_at=p.get("data_updated_at"),
         )
 
-    async def get_device_properties(
-        self, dsn: str | None = None
-    ) -> list[DeviceProperty]:
-        dsn = self._resolve_dsn(dsn)
+    async def get_device_properties(self, dsn: str) -> list[DeviceProperty]:
         resp = await self._request("GET", f"/apiv1/dsns/{dsn}/properties.json")
         self._raise_for_status(resp, f"Get properties for {dsn}")
         raw = self._parse_json(resp, f"Get properties for {dsn}")
@@ -377,10 +361,7 @@ class AylaClient:
             for item in raw
         ]
 
-    async def get_property(
-        self, property_name: str, dsn: str | None = None
-    ) -> DeviceProperty:
-        dsn = self._resolve_dsn(dsn)
+    async def get_property(self, property_name: str, dsn: str) -> DeviceProperty:
         resp = await self._request(
             "GET", f"/apiv1/dsns/{dsn}/properties/{property_name}.json"
         )
@@ -395,9 +376,8 @@ class AylaClient:
         return self._parse_property(payload)
 
     async def set_property(
-        self, property_name: str, value: Any, dsn: str | None = None
-    ) -> dict[str, Any]:
-        dsn = self._resolve_dsn(dsn)
+        self, property_name: str, value: Any, dsn: str
+    ) -> CommandResult:
         resp = await self._request(
             "POST",
             f"/apiv1/dsns/{dsn}/properties/{property_name}/datapoints.json",
@@ -411,4 +391,10 @@ class AylaClient:
         data = self._parse_json(resp, f"Set property '{property_name}'")
         if not isinstance(data, dict):
             raise AylaAPIError(f"Set property '{property_name}' returned unexpected payload.")
-        return data
+        payload = data.get("datapoint", data)
+        if not isinstance(payload, dict):
+            raise AylaAPIError(f"Set property '{property_name}' returned unexpected datapoint.")
+        return CommandResult(
+            value=payload.get("value"),
+            created_at=payload.get("created_at"),
+        )
