@@ -20,7 +20,7 @@ delonghi-mcp = "delonghi_mcp.__main__:main"
 delonghi = "delonghi_mcp.cli:app"
 
 [build-system]
-requires = ["uv_build==0.13.14"]
+requires = ["uv_build==0.13.15"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]
