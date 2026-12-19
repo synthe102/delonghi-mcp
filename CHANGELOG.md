@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.2](https://github.com/synthe102/delonghi-mcp/compare/v0.6.1...v0.6.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deps:** update dependency mcp to v2.4.0 ([#87](https://github.com/synthe102/delonghi-mcp/issues/87)) ([4ac11a6](https://github.com/synthe102/delonghi-mcp/commit/4ac11a62680b0f15c4e6923691f11846a93f86c7))
+* **deps:** update dependency pydantic-settings to v2.16.4 ([#65](https://github.com/synthe102/delonghi-mcp/issues/65)) ([0306ab7](https://github.com/synthe102/delonghi-mcp/commit/0306ab7f1d6047aa604eaf1246a209c692883fb6))
+* **deps:** update dependency typer to v0.29.4 ([#81](https://github.com/synthe102/delonghi-mcp/issues/81)) ([ef1a9ab](https://github.com/synthe102/delonghi-mcp/commit/ef1a9abea3d76e57bbf160eba7550a9967225796))
+* **deps:** update dependency typer to v0.29.5 ([#86](https://github.com/synthe102/delonghi-mcp/issues/86)) ([ea68ec1](https://github.com/synthe102/delonghi-mcp/commit/ea68ec1cda1af4c7a3719dc6918e03d9b7232aea))
+
 ## [0.6.1](https://github.com/synthe102/delonghi-mcp/compare/v0.6.0...v0.6.1) (2026-12-01)
 
 
