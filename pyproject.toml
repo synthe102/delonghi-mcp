@@ -12,7 +12,7 @@ dependencies = [
     "httpx==0.29.0",
     "pydantic==2.14.4",
     "pydantic-settings==2.17.0",
-    "typer==0.30.3",
+    "typer==0.36.0",
 ]
 
 [project.scripts]
